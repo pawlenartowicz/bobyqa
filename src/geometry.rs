@@ -385,7 +385,7 @@ pub(crate) fn geostep(
         // PRIMA geometry.f90 L344: skip kopt and NaN dderiv
         if k == kopt || dderiv[k].is_nan() {
             dderiv[k] = 0.0;
-            // stplen col already zero from zeros(); isbd[k] already [0;3]
+            // stplen col and isbd[k] stay zero from the per-call fill above
             continue;
         }
 

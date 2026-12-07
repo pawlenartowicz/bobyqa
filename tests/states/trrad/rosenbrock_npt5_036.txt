@@ -1,0 +1,19 @@
+# bobyqa state v1
+# prima efa6efd6878c9ee7f5647ea11ff1b38fa6247c49
+routine trrad
+problem rosenbrock
+npt 5
+rho_begin 0.5
+rho_end 9.9999999999999995e-07
+max_fun 500
+seq 36
+entry
+scalar delta_in   2.8744877997700372E-002
+scalar dnorm   2.8744877997700372E-002
+scalar eta1   1.0000000000000001E-001
+scalar eta2   7.0000000000000007E-001
+scalar gamma1   5.0000000000000000E-001
+scalar gamma2   2.0000000000000000E+000
+scalar ratio   9.5331604759471367E-001
+exit
+scalar delta   5.7489755995400744E-002

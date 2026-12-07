@@ -388,8 +388,10 @@ pub(crate) fn rescue<F: FnMut(&[f64]) -> f64>(
         matprod21_into(bmat, wmv, bmat_wmv);
         vlag[npt..npt + n].copy_from_slice(bmat_wmv);
 
-        // PRIMA L388: bsum = inprod(wmv(1:n), matprod(bmat(:, 1:npt), wmv(1:npt)) + matprod(bmat, wmv)).
-        // N.B. wmv(1:n) is transcribed literally — it looks asymmetric but is exactly PRIMA.
+        // PRIMA L388: bsum = inprod(wmv(npt+1:npt+n), matprod(bmat(:, 1:npt), wmv(1:npt)) + matprod(bmat, wmv)).
+        // BETA = ½|x|⁴ − wmv'·H·wmv with wmv = (w1, x), w1 = wmv(1:npt), x = wmv(npt+1:npt+n). By the
+        // blocks of H, wmv'·H·wmv = |w1'·Z|² + x'·(B1·w1 + B·wmv), so BSUM is dotted with x, as in
+        // Powell's rescue.f (L243-246, W(NPT+J)).
         t.fill(0.0);
         // matprod(bmat(:, 1:npt), wmv(1:npt)): bmat section first npt columns.
         for j in 0..npt {
@@ -402,7 +404,7 @@ pub(crate) fn rescue<F: FnMut(&[f64]) -> f64>(
         for i in 0..n {
             t[i] += bmat_wmv[i];
         }
-        let bsum = inprod(&wmv[..n], t);
+        let bsum = inprod(&wmv[npt..npt + n], t);
         // PRIMA L389: beta = HALF*sum(xpt(:, korig)**2)**2 - sum(matprod(wmv(1:npt), zmat)**2) - bsum.
         let mut s = 0.0;
         for &x in xpt.col(korig) {
@@ -703,8 +705,7 @@ fn updateh_rsc(
             let grot = planerot([zmat[[knew, 0]], zmat[[knew, j]]]);
             // PRIMA L752: zmat(:, [1, j]) = matprod(zmat(:, [1, j]), transpose(grot)).
             // grot = [[c, s], [-s, c]]; transpose(grot) = [[c, -s], [s, c]].
-            // new col0 = c*col0 + (-s)*colj ... transpose means: [a, b]*G^T where
-            // G^T row0 = [c, -s], row1 = [s, c]. result(:,0) = a*c + b*s; result(:,1) = a*(-s) + b*c.
+            // result(:,0) = a*c + b*s; result(:,1) = a*(-s) + b*c.
             for i in 0..zmat.nrows() {
                 let a = zmat[[i, 0]];
                 let b = zmat[[i, j]];

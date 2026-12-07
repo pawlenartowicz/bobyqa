@@ -5,6 +5,40 @@ All notable changes to this crate are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] — 2026-12-07
+
+### Changed
+
+- **RESCUE's BETA uses the corrected inner product**, in both `prima_parity` modes. PRIMA's
+  `rescue.f90` L388 dotted one term of wᵀHw with `wmv(1:n)` instead of the displacement
+  `wmv(npt+1:npt+n)` that Powell's original `rescue.f` and the BETA algebra use. PRIMA fixed
+  this in `efa6efd` (libprima/prima#317), and the oracle pin moves there, so a default
+  `Config` stays bit-exact with PRIMA. Solves that call RESCUE can take a different path than
+  in 0.3.2: 7 of the 23 goldens changed, 5 end at the same point, and two end lower in fewer
+  evaluations (rosenbrock n = 2: f 8.0e-14 to 5.0e-17, 178 to 170; powell_singular `npt` 15:
+  f 8.3e-11 to 7.1e-11, 244 to 231).
+
+### Fixed
+
+- **Restart status after a cut cycle.** A numerical breakdown in a later restart cycle was
+  reported as `Status::Converged` whenever any restart had fired. It is now folded to
+  `Converged` only when an earlier cycle reached `rho_end`. After eval-cap or stall restarts
+  alone, such a run reports `Status::ModelDegenerate`. Solves without restarts are unchanged.
+- Public docs: `Status::MaxFunReached` also covers the trust-region iteration cap,
+  `Status::ModelDegenerate` also covers a non-finite model, `Outcome::f`/`found_finite` also
+  count finite values at or above `FUNCMAX`, `max_restarts` returns the best point over all
+  cycles, the final restart cycle is no longer promised to reach `rho_end`, and the
+  `Bobyqa::new` memory estimate at `n = 10_000` is about 22 GB, not 6 GB.
+
+### Tests
+
+- Five new PRIMA goldens cover the `MAXFUN_REACHED` and `FTARGET_ACHIEVED` exits and a
+  mid-range `npt`; the parity test asserts each golden's status from PRIMA's return code.
+  `oracle/driver.c` gained `--ftarget`.
+- New `sphere_scaled` state captures pin `trsbox`'s model rescaling for gradients above 1e12.
+- The parity and state tests assert their file counts, `kernel_counts` pins its counts
+  (37 / 37 / 76), and the capture scripts refuse a PRIMA clone that is not at `PRIMA_VERSION`.
+
 ## [0.3.2] — 2026-10-08
 
 Additive only: with a default `Config` every solve is unchanged, bit for bit. Setting the new
@@ -251,6 +285,7 @@ Initial release.
   only); deterministic — no RNG, global state, threads, or I/O; invalid
   arguments are returned as a `Status`, never panicked.
 
+[0.4.0]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.4.0
 [0.3.2]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.3.2
 [0.3.1]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.3.1
 [0.3.0]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.3.0

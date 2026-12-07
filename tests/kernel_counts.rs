@@ -1,4 +1,4 @@
-//! Report `calvlag_noadd` invocations per `minimize` run, so the kernel recompute multiplicity
+//! Pin and report `calvlag_noadd` invocations per `minimize` run, so the kernel recompute multiplicity
 //! (and the saving from computing VLAG/DEN/BETA once per iteration and reusing them in
 //! `setdrop_tr` and `updateh`) is measured deterministically — no wall-clock.
 //! Feature-gated; the counter and this test exist only under `count-kernels`.
@@ -68,6 +68,7 @@ fn report_calvlag_noadd_multiplicity() {
         assert_eq!(o.status, Status::Converged);
     });
 
-    // Sanity: the kernel is actually exercised on every path.
-    assert!(n2 > 0 && n10 > 0 && rescue > 0, "counter never incremented");
+    // Pinned: the results are bit-identical with or without kernel reuse, so only these counts
+    // catch a reuse regression. A deliberate change edits them.
+    assert_eq!((n2, n10, rescue), (37, 37, 76), "calvlag_noadd counts");
 }

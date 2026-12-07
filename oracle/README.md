@@ -24,7 +24,7 @@ git -C oracle/prima checkout FETCH_HEAD
 
 ## Build
 
-From `oracle/` (as run on 2026-06-04, CMake 3.31 + gfortran 15.2.1):
+From `oracle/` (as run on 2026-12-07, CMake 3.31 + gfortran 15.3.1):
 
 ```sh
 cmake -S prima -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
@@ -100,7 +100,7 @@ Known-harmless link warning on Fedora 43 / binutils:
 `ld: warning: cobyla_c.f90.o: requires executable stack` — a PRIMA build
 product property, not a driver problem.
 
-### Golden inventory (18 files, frozen)
+### Golden inventory (23 files, frozen)
 
 | File | Battery requirement covered |
 |---|---|
@@ -122,10 +122,15 @@ product property, not a driver problem.
 | `quad1_lower_n1_npt3.txt` | n = 1, optimum on the lower bound |
 | `quartic1_n1_npt3.txt` | n = 1 non-quadratic double well |
 | `reml1_n1_npt3.txt` | n = 1 profiled-REML-shaped objective, uses `log` |
+| `rosenbrock_maxfun_n2_npt5.txt` | `--maxfun 40`: `MAXFUN_REACHED` exit and the returned point after a cut run |
+| `rosenbrock10_maxfun_n10_npt21.txt` | `--maxfun 200`: the same at n = 10 |
+| `booth_rescue_maxfun_n2_npt5.txt` | `--rhoend 1e-12 --maxfun 20`: the rescue stressor cut mid-run |
+| `rosenbrock10_n10_npt30.txt` | `npt` strictly between `2n + 1` and `(n+1)(n+2)/2` |
+| `rosenbrock_ftarget_n2_npt5.txt` | `--ftarget 1e-4`: `FTARGET_ACHIEVED` exit (`f_target` header line) |
 
 ### Freeze
 
-The 18 goldens and the state corpora (`tests/states/`) are now **THE
+The 23 goldens and the state corpora (`tests/states/`) are now **THE
 regression oracle**. PRIMA re-runs are deliberate campaigns only
 ("freeze then forget"). The PRIMA clone and build may be kept or
 rebuilt without consequence, but recapturing goldens outside a sanctioned
@@ -140,9 +145,27 @@ function; the other objectives use arithmetic only. It matched glibc and wasi-li
 2026-10-08, and CI runs on Ubuntu only. On another platform (macOS, for example) or with a future
 libm, `reml1` alone can fail with nothing wrong in the port.
 
-`test_support.rs`'s objective registry intentionally stays at the **four
-frozen problems** (sphere, rosenbrock, booth, rosenbrock10). The state corpus
-uses only those four — the "third copy" does not grow.
+**Exit-route campaign (2026-11-19, pin `1d76fb88`, sanctioned):** captured the five goldens
+`rosenbrock_maxfun`, `rosenbrock10_maxfun`, `booth_rescue_maxfun`, `rosenbrock10_npt30` and
+`rosenbrock_ftarget`, so the `MAXFUN_REACHED` and `FTARGET_ACHIEVED` exits and a mid-range `npt`
+are compared with PRIMA; `driver.c` gained `--ftarget`. The 18 existing goldens re-captured
+byte-identical. The parity test now asserts each golden's status from its PRIMA return code.
+`capture_states.sh` gained `sphere_scaled` (start `(0.1, 0.2)`, gradients about 4e13), whose
+trsbox states pin the model rescaling and the `crvmin` back-scaling; the 444 existing state files
+re-captured byte-identical.
+
+**RESCUE `bsum` campaign (2026-12-07, pin `efa6efd`, sanctioned):** PRIMA fixed the inner product
+in RESCUE's `bsum` (libprima/prima#317). The pin moved from `1d76fb88` to `efa6efd`; that line is
+the only code change between them. `libprimaf.a` is now built with gfortran 15.3.1 instead of
+15.2.1. All 23 goldens were re-captured. 16 changed only in their header lines. The 7 whose runs
+take a new path through RESCUE changed their trajectories: `booth_rescue`, `rosenbrock`, `sphere`
+(`npt` 5 and 6), `sphere_onbound`, `powell_singular` (`npt` 15) and `quad1_lower`. The state
+corpus was re-captured: the `rosenbrock` and `booth --rhoend 1e-12` runs sampled different calls
+(38 old files deleted, 37 new ones), so `rescue/` went from 7 to 6 files, and states from other
+runs that call RESCUE changed value. The crate replays all 23 goldens bit-exact natively.
+
+`test_support.rs`'s objective registry holds only the problems the state corpus
+uses: sphere, sphere_scaled, rosenbrock, booth and rosenbrock10.
 
 ## Benchmark
 
@@ -208,13 +231,13 @@ applies the patch (idempotent), builds `build-instr/`, compiles
 and de-instruments the clone. The corpus is **FROZEN** — rerunning
 is a deliberate campaign. Subsampling: `keep=10` per default config (all
 calls if ≤ 10, else the first 5 + a uniform sample), `keep=3` for the
-stress/branch-coverage configs. Captured 2026-06-04 against pin `1d76fb88`:
+stress/branch-coverage configs. Last captured 2026-12-07 against pin `efa6efd`:
 all twelve routines populated, 4.2 MB total (over the ~2 MB target — the
 n = 10 matrix-heavy states dominate).
 
 **Rescue verdict:** **TRIGGERED** — the `--rhoend 1e-12`
 campaigns (booth, rosenbrock10) produced real `rescue` states
-(`tests/states/rescue/`, 7 files). The rescue port has a genuine
+(`tests/states/rescue/`, 6 files). The rescue port has a genuine
 end-to-end-reached corpus; no fallback (synthetic-entry) campaign is needed.
 
 ## State file format (`bobyqa state v1`)

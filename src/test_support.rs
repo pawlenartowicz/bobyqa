@@ -181,6 +181,16 @@ pub(crate) fn load_states(routine: &str) -> Vec<State> {
         .filter(|p| p.extension().is_some_and(|x| x == "txt"))
         .collect();
     paths.sort();
+    // File counts written by oracle/capture_states.sh: a missing state file must fail, not
+    // shrink the corpus. A deliberate recapture updates this table.
+    let expected = match routine {
+        "initxf" | "initq" | "inith" => 10,
+        "rescue" => 6,
+        "setdrop_tr" | "trrad" | "tryqalt" => 46,
+        "geostep" | "trsbox" | "updateh" | "updateq" | "updatexf" => 58,
+        _ => panic!("no expected state count for routine {routine}"),
+    };
+    assert_eq!(paths.len(), expected, "{}: state file count", dir.display());
     paths
         .iter()
         .map(|p| {
@@ -220,14 +230,15 @@ pub(crate) fn assert_mat_bits(what: &str, got: &Mat, want: &Mat) {
 }
 
 // ---------------------------------------------------------------------------
-// Problem registry. THIRD bit-identical copy of the objectives — the others live in
-// oracle/driver.c (C) and tests/parity_prima.rs (integration test, which cannot share code with
-// unit tests). Same operations, same order; change all three together.
+// Problem registry: a bit-identical copy of the objectives (the integration test cannot share
+// code with unit tests). Same operations, same order.
+// oracle/driver.c, tests/parity_prima.rs, src/test_support.rs and oracle/rusttime/src/lib.rs hold the four copies of the objectives; change all four together.
 // ---------------------------------------------------------------------------
 
 pub(crate) fn objective(problem: &str) -> fn(&[f64]) -> f64 {
     match problem {
         "sphere" => sphere,
+        "sphere_scaled" => sphere_scaled,
         "rosenbrock" | "rosenbrock10" => rosenbrock,
         "booth" => booth,
         other => panic!("no Rust objective for state problem `{other}`"),
@@ -240,6 +251,14 @@ fn sphere(x: &[f64]) -> f64 {
         f += xi * xi;
     }
     f
+}
+
+fn sphere_scaled(x: &[f64]) -> f64 {
+    let mut f = 0.0;
+    for &xi in x {
+        f += xi * xi;
+    }
+    1e14 * f
 }
 
 fn rosenbrock(x: &[f64]) -> f64 {

@@ -295,6 +295,35 @@ fn a_restart_never_downgrades_a_converged_answer_to_model_degenerate() {
 }
 
 #[test]
+fn a_breakdown_after_an_eval_cap_restart_is_not_reported_as_converged() {
+    // The default schedule cuts the opening cycle at the eval cap with `rho` still above
+    // `rho_end`. A single -inf at eval 260 then overflows the next cycle's model, so no cycle
+    // ever converged and the breakdown must surface.
+    const N: usize = 4;
+    let mut cfg = Config::new(N);
+    cfg.max_fun = 2000;
+    let mut s = Bobyqa::new(N, with_restart(cfg, RestartConfig::new())).unwrap();
+    let count = std::cell::Cell::new(0_usize);
+    let f = |p: &[f64]| {
+        count.set(count.get() + 1);
+        if count.get() == 260 {
+            f64::NEG_INFINITY
+        } else {
+            p.windows(2)
+                .map(|w| {
+                    let (a, b) = (1.0 - w[0], w[1] - w[0] * w[0]);
+                    a * a + 100.0 * b * b
+                })
+                .sum()
+        }
+    };
+    let mut x = [-1.2, 1.0, -1.2, 1.0];
+    let o = s.minimize(f, &mut x, &[-5.0; N], &[5.0; N]);
+    assert!(s.last_restart_count() >= 1);
+    assert_eq!(o.status, Status::ModelDegenerate);
+}
+
+#[test]
 fn returned_point_matches_returned_value_across_restarts() {
     // The returned x must actually produce the returned f (best-across-restarts consistency).
     let mut s = Bobyqa::new(2, with_restart(Config::new(2), stall_schedule(8))).unwrap();

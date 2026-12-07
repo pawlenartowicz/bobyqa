@@ -7,7 +7,7 @@
 // oracle/prima/c/examples/bobyqa/bobyqa_example.c.
 //
 // Usage: driver <problem> [--npt N] [--rhobeg X] [--rhoend X] [--maxfun N]
-//                  [--time SECONDS]
+//                  [--ftarget X] [--time SECONDS]
 //
 // With `--time S` the driver switches to timing mode: it repeats the same solve
 // for at least S seconds and prints one summary line instead of the golden body.
@@ -28,7 +28,8 @@ typedef double (*objective_fn)(int n, const double *x);
 /* Objectives — MUST stay arithmetically bit-identical to the Rust renderings
    in bobyqa/tests/parity_prima.rs: same operations, same order, and compiled
    with -ffp-contract=off so no FMA contraction sneaks in (full-trajectory
-   parity dies on a last-bit f difference). */
+   parity dies on a last-bit f difference).
+   oracle/driver.c, tests/parity_prima.rs, src/test_support.rs and oracle/rusttime/src/lib.rs hold the four copies of the objectives; change all four together. */
 
 static double sphere(int n, const double *x)
 {
@@ -36,6 +37,15 @@ static double sphere(int n, const double *x)
     for (int i = 0; i < n; ++i)
         f += x[i] * x[i];
     return f;
+}
+
+/* Gradient above 1e12 from the start: exercises trsbox's model rescaling. */
+static double sphere_scaled(int n, const double *x)
+{
+    double f = 0.0;
+    for (int i = 0; i < n; ++i)
+        f += x[i] * x[i];
+    return 1e14 * f;
 }
 
 static double rosenbrock(int n, const double *x)
@@ -130,6 +140,7 @@ typedef struct {
 static const problem_t REGISTRY[] = {
     {"sphere",     2, sphere,     {1.0, 2.0},  {-5.0, -5.0}, {5.0, 5.0},   0.5, 1e-6, 500},
     {"rosenbrock", 2, rosenbrock, {-1.2, 1.0}, {-5.0, -5.0}, {10.0, 10.0}, 0.5, 1e-6, 500},
+    {"sphere_scaled", 2, sphere_scaled, {0.1, 0.2}, {-5.0, -5.0}, {5.0, 5.0}, 0.5, 1e-6, 500},
     {"booth",        2, booth,      {0.0, 0.0},  {-10.0, -10.0}, {10.0, 2.5}, 0.5, 1e-6, 500},
     {"rosenbrock10", 10, rosenbrock,
      {-1.2, 1.0, -1.2, 1.0, -1.2, 1.0, -1.2, 1.0, -1.2, 1.0},
@@ -215,7 +226,7 @@ int main(int argc, char **argv)
     if (argc < 2) {
         fprintf(stderr,
                 "usage: %s <problem> [--npt N] [--rhobeg X] [--rhoend X] [--maxfun N]"
-                " [--time SECONDS]\n",
+                " [--ftarget X] [--time SECONDS]\n",
                 argv[0]);
         return 2;
     }
@@ -234,6 +245,7 @@ int main(int argc, char **argv)
     double rhobeg = p->rhobeg;
     double rhoend = p->rhoend;
     int maxfun = p->maxfun;
+    double ftarget = -INFINITY; /* PRIMA's default: never stop on f */
     double time_budget = 0.0; /* > 0 switches on timing mode */
     for (int i = 2; i < argc; i += 2) {
         if (i + 1 >= argc) {
@@ -248,6 +260,8 @@ int main(int argc, char **argv)
             rhoend = strtod(argv[i + 1], NULL);
         else if (strcmp(argv[i], "--maxfun") == 0)
             maxfun = atoi(argv[i + 1]);
+        else if (strcmp(argv[i], "--ftarget") == 0)
+            ftarget = strtod(argv[i + 1], NULL);
         else if (strcmp(argv[i], "--time") == 0)
             time_budget = strtod(argv[i + 1], NULL);
         else {
@@ -265,6 +279,9 @@ int main(int argc, char **argv)
         printf("rho_begin %.17g\n", rhobeg);
         printf("rho_end %.17g\n", rhoend);
         printf("max_fun %d\n", maxfun);
+        /* Only when set, so goldens captured without the flag stay byte-identical. */
+        if (ftarget != -INFINITY)
+            printf("f_target %.17g\n", ftarget);
         print_vec("x0", p->x0, p->n);
         print_vec("lower", p->lower, p->n);
         print_vec("upper", p->upper, p->n);
@@ -288,7 +305,7 @@ int main(int argc, char **argv)
     options.rhobeg = rhobeg;
     options.rhoend = rhoend;
     options.maxfun = maxfun;
-    options.ftarget = -INFINITY;
+    options.ftarget = ftarget;
     options.iprint = PRIMA_MSG_NONE;
     options.data = (void *)p; /* reaches calfun's `data`, as before */
 

@@ -126,7 +126,7 @@ The knobs live on `RestartConfig`:
   when the cycle started* (default `0.125`; `0.0` disables it). It is consulted at every
   trust-region iteration, so it fires even on a cycle that is crawling without reducing
   `rho`.
-- `max_restarts` — cap on restarts before returning the last cycle's result (default
+- `max_restarts` — cap on restarts before returning the best point over all cycles (default
   `1`). A long schedule divides a fixed `max_fun` into cycles too short to descend.
 - `improve_rel_tol` — stop restarting once a full cycle's improvement falls below this,
   relative to `max(1, |f|)` (default `1e-6`).
@@ -135,8 +135,8 @@ The knobs live on `RestartConfig`:
   (default `0`: off). It only fires where the solve reduces `rho` at all, which is why
   `cycle_budget_frac` is the recommended trigger instead.
 
-Whichever trigger fires, the final cycle — once no restart remains — always runs down to
-`rho_end`, so the returned point is never coarser than a plain solve's.
+Whichever trigger fires, the final cycle — once no restart remains — is never cut by a
+restart trigger: it runs until `rho_end`, or until the budget or a breakdown stops it.
 
 **Setting the cap changes what the `rho_end` trigger does.** With `cycle_budget_frac`
 non-zero, reaching `rho_end` no longer restarts by itself — it restarts only when the cap
@@ -180,7 +180,7 @@ problem size; `minimize` allocates nothing) but not an operating system. Turn of
 
 ```toml
 [dependencies]
-bobyqa = { version = "0.3", default-features = false, features = ["libm"] }
+bobyqa = { version = "0.4", default-features = false, features = ["libm"] }
 ```
 
 Two things change without `std`: the `std::error::Error` impl on `Status` is absent (`Status`
@@ -217,8 +217,8 @@ This crate is three things, and it is worth being clear about which is which.
 `BMAT`/`ZMAT` Lagrange-model maintenance, the geometry-restoring rescue, the box handling —
 is transcribed behaviour-for-behaviour from **PRIMA** (libprima, BSD-3-Clause) by Zaikun
 Zhang et al. — `v0.7.2+`, commit
-[`1d76fb88`](https://github.com/libprima/prima/commit/1d76fb88aeffb427cd17ed1e9d0d3b34f414913f),
-2026-05-27 — which in turn implements Powell's BOBYQA. Apart from the deviation behind
+[`efa6efd`](https://github.com/libprima/prima/commit/efa6efd6878c9ee7f5647ea11ff1b38fa6247c49),
+2026-12-07 — which in turn implements Powell's BOBYQA. Apart from the deviation behind
 `Config::prima_parity` (see [Design](#design)), none of it is original here, and that is the
 point: faithfulness is what earns BOBYQA its robustness, and the bit-exact parity battery
 exists to prove none was lost in translation.
@@ -259,4 +259,4 @@ The ported BOBYQA algorithm derives from [PRIMA](https://github.com/libprima/pri
 
 
 ---
-**Paweł Lenartowicz** — [Freestyler Scientist](https://freestylerscientist.pl) · [GitHub](https://github.com/pawlenartowicz/) · [ORCID](https://orcid.org/0000-0002-6906-7217)
+**Paweł Lenartowicz** — [Personal site](https://pawlenartowicz.pl) · [GitHub](https://github.com/pawlenartowicz/) · [ORCID](https://orcid.org/0000-0002-6906-7217)

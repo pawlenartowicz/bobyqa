@@ -11,7 +11,7 @@ use bobyqa::{Bobyqa, Config, Status};
 /// First line every golden must carry.
 const GOLDEN_MAGIC: &str = "# bobyqa golden v1";
 
-/// Trajectory-comparison tolerance: 0.0 = bit-exact, over all 18 goldens including both
+/// Trajectory-comparison tolerance: 0.0 = bit-exact, over all 23 goldens including both
 /// rescue-stressor captures (`booth_rescue`, `rosenbrock10_rescue`).
 const PARITY_TOL: f64 = 0.0;
 
@@ -41,6 +41,8 @@ struct Golden {
     rho_begin: f64,
     rho_end: f64,
     max_fun: usize,
+    /// `-inf` (PRIMA's default) unless the golden was captured with `--ftarget`.
+    f_target: f64,
     x0: Vec<f64>,
     lower: Vec<f64>,
     upper: Vec<f64>,
@@ -59,6 +61,7 @@ fn parse_golden(text: &str) -> Result<Golden, String> {
     let mut rho_begin: Option<f64> = None;
     let mut rho_end: Option<f64> = None;
     let mut max_fun: Option<usize> = None;
+    let mut f_target = f64::NEG_INFINITY;
     let mut x0: Option<Vec<f64>> = None;
     let mut lower: Option<Vec<f64>> = None;
     let mut upper: Option<Vec<f64>> = None;
@@ -79,6 +82,7 @@ fn parse_golden(text: &str) -> Result<Golden, String> {
             "rho_begin" => rho_begin = Some(parse_single(rest, lineno)?),
             "rho_end" => rho_end = Some(parse_single(rest, lineno)?),
             "max_fun" => max_fun = Some(parse_single(rest, lineno)?),
+            "f_target" => f_target = parse_single(rest, lineno)?,
             "x0" => x0 = Some(parse_floats(rest, lineno)?),
             "lower" => lower = Some(parse_floats(rest, lineno)?),
             "upper" => upper = Some(parse_floats(rest, lineno)?),
@@ -125,6 +129,7 @@ fn parse_golden(text: &str) -> Result<Golden, String> {
         rho_begin: rho_begin.ok_or_else(|| "missing `rho_begin`".to_string())?,
         rho_end: rho_end.ok_or_else(|| "missing `rho_end`".to_string())?,
         max_fun: max_fun.ok_or_else(|| "missing `max_fun`".to_string())?,
+        f_target,
         x0: x0.ok_or_else(|| "missing `x0`".to_string())?,
         lower: lower.ok_or_else(|| "missing `lower`".to_string())?,
         upper: upper.ok_or_else(|| "missing `upper`".to_string())?,
@@ -191,9 +196,11 @@ fn load_goldens() -> Vec<Golden> {
         .filter(|p| p.extension().is_some_and(|ext| ext == "txt"))
         .collect();
     paths.sort();
-    assert!(
-        !paths.is_empty(),
-        "tests/goldens/ has no .txt files — run oracle/capture.sh"
+    // One golden per `capture` line in oracle/capture.sh; a missing file must fail.
+    assert_eq!(
+        paths.len(),
+        23,
+        "tests/goldens/ file count — run oracle/capture.sh"
     );
     paths
         .iter()
@@ -211,6 +218,7 @@ fn load_goldens() -> Vec<Golden> {
 // `oracle/driver.c`'s objectives: same operations, same order (the driver
 // compiles with -ffp-contract=off so neither side fuses FMA) —
 // full-trajectory parity dies on a last-bit f difference.
+// oracle/driver.c, tests/parity_prima.rs, src/test_support.rs and oracle/rusttime/src/lib.rs hold the four copies of the objectives; change all four together.
 // ---------------------------------------------------------------------------
 
 fn objective(problem: &str) -> fn(&[f64]) -> f64 {
@@ -395,8 +403,8 @@ type Replay = (Vec<(Vec<f64>, f64)>, Vec<f64>, bobyqa::Outcome);
 
 /// A fresh solver for one golden with the given parity mode.
 fn solver(g: &Golden, prima_parity: bool) -> Bobyqa {
-    // f_target stays Config::new's -INFINITY default — matches the driver's hardcoded value.
     let mut config = Config::new(g.n);
+    config.f_target = g.f_target;
     config.npt = g.npt;
     config.rho_begin = g.rho_begin;
     config.rho_end = g.rho_end;
@@ -468,11 +476,16 @@ fn full_trajectory_matches_every_golden() {
                 "{name}: final f"
             );
             assert_eq!(outcome.n_eval, g.final_line.n_eval, "{name}: n_eval");
-            // All 18 goldens terminate on PRIMA_SMALL_TR_RADIUS (rc 0) -> Status::Converged. The
-            // trajectory/x/f/n_eval pinned above do not cover the status mapping: a
-            // status_from_info regression mapping SMALL_TR_RADIUS to the wrong variant would
-            // pass them.
-            assert_eq!(outcome.status, Status::Converged, "{name}: status");
+            // The trajectory/x/f/n_eval pinned above do not cover the status mapping: a
+            // status_from_info regression mapping a PRIMA exit to the wrong variant would pass
+            // them.
+            let want = match g.final_line.rc_name.as_str() {
+                "PRIMA_SMALL_TR_RADIUS" => Status::Converged,
+                "PRIMA_MAXFUN_REACHED" => Status::MaxFunReached,
+                "PRIMA_FTARGET_ACHIEVED" => Status::TargetReached,
+                other => panic!("{name}: no Status mapping for {other}"),
+            };
+            assert_eq!(outcome.status, want, "{name}: status");
         }
     }
 }
@@ -503,7 +516,9 @@ fn deviations_on_a_fully_determined_golden_converge_as_well_as_prima() {
             }
         }
     }
-    assert!(checked >= 1);
+    // The fully determined goldens: sphere npt 6, powell_singular npt 15 and the four n = 1
+    // goldens.
+    assert_eq!(checked, 6);
 }
 
 #[test]

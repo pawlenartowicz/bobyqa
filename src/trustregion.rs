@@ -24,9 +24,10 @@ const GRID_SIZE_MAX: usize = 42;
 
 /// Reused scratch for `trsbox` — PRIMA's per-call locals, hoisted to the solver workspace
 /// so that `minimize` performs no heap allocation after `Bobyqa::new`. Lifetime and contents per
-/// call are identical to the Fortran locals; only the allocation site moves: every field is
-/// re-initialized at the original allocation site, per call and per loop iteration where the
-/// original was in-loop. Field → Fortran-local map:
+/// call match the Fortran locals; only the allocation site moves: every field is written
+/// before it is read in each call. On the unscaled branch `gopt`/`pq`/`hq` are not written at
+/// all (the inputs are read directly), so they hold an earlier call's values. Field →
+/// Fortran-local map:
 /// `gopt`/`pq`/`hq` the (possibly rescaled) GOPT/PQ/HQ copies, `xbdi`/`gnew`/`s`/`xnew`/
 /// `xtest`/`sbound`/`hdred`/`ssq`/`tanbd`/`sqdscr` their PRIMA namesakes, `dold` the L356/L544
 /// DOLD restore copies, `dred` the L441 reduced D, `hs` the `HESS_MUL` results, `dxpt`
@@ -232,7 +233,7 @@ pub(crate) fn trsbox(
 
     // PRIMA L223-395: the truncated CG loop. (S needs no zeroing: the first CG pass runs with
     // ITERCG == 0 and writes every S(I), and the 2-D search below fully rewrites S before any
-    // read — the Fortran's fresh-allocation zero is a dead store here.)
+    // read.)
     for _iter in 0..maxiter {
         // PRIMA L224-228: RESID = DELSQ - sum of squares of the free D; RESID <= 0 => boundary.
         let resid = delsq - masked_sumsq(d, xbdi);

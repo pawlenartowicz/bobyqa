@@ -8,6 +8,7 @@ use std::time::Instant;
 /// Objectives — must stay arithmetically identical to `driver.c`'s renderings:
 /// same operations in the same order, so both sides walk the same trajectory
 /// and the timing compares equal work.
+/// oracle/driver.c, tests/parity_prima.rs, src/test_support.rs and oracle/rusttime/src/lib.rs hold the four copies of the objectives; change all four together.
 pub fn sphere(x: &[f64]) -> f64 {
     let mut f = 0.0;
     for &xi in x {

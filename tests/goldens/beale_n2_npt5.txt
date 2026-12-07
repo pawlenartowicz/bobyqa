@@ -1,6 +1,6 @@
 # bobyqa golden v1
-# prima 1d76fb88aeffb427cd17ed1e9d0d3b34f414913f
-# compiler GNU Fortran (GCC) 15.2.1 20260123 (Red Hat 15.2.1-7)
+# prima efa6efd6878c9ee7f5647ea11ff1b38fa6247c49
+# compiler GNU Fortran (GCC) 15.3.1 20260722 (Red Hat 15.3.1-1)
 problem beale
 n 2
 npt 5

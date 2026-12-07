@@ -186,7 +186,8 @@ impl RestartState<'_> {
         match self.last_fopt {
             None => true, // opening solve reached rho_end; try the first restart
             Some(prev) => {
-                let improved = prev - fopt; // fopt <= prev (monotone incumbent)
+                // Negative after a rebuild whose seed `revise_x0` moved; counts as no improvement.
+                let improved = prev - fopt;
                 improved >= self.config.improve_rel_tol * math::abs(fopt).max(1.0)
             }
         }
@@ -204,7 +205,8 @@ impl RestartState<'_> {
         match self.stall_fopt {
             None => self.stall_count = 0, // the solve's first reduction has no baseline
             Some(prev) => {
-                let improved = prev - fopt; // fopt <= prev (monotone incumbent)
+                // Negative after a rebuild whose seed `revise_x0` moved; counts as no improvement.
+                let improved = prev - fopt;
                 if improved >= self.config.improve_rel_tol * math::abs(fopt).max(1.0) {
                     self.stall_count = 0;
                 } else {
@@ -900,6 +902,10 @@ pub(crate) fn bobyqb<F: FnMut(&[f64]) -> f64>(
     // trigger (which has no reduction site to fire from) must live anyway.
     let mut best_f = REALMAX;
     let mut fire_restart = false;
+    // Set once a restart fires on the `rho <= rhoend` arm: some cycle earned PRIMA's
+    // convergence test. The status fold at the end keys on this, not on "any restart fired",
+    // because the eval-cap and stall triggers cut a cycle with `rho` still above `rho_end`.
+    let mut converged_cycle = false;
 
     // ftol stage tracker: best f at the moment the current rho stage began.
     // `None` before the first completed stage — the guard against triggering on stage one —
@@ -1420,6 +1426,7 @@ pub(crate) fn bobyqb<F: FnMut(&[f64]) -> f64>(
                     rs.note_reduction(fopt) && rs.should_restart(fopt, nf, maxfun)
                 } && maxfun - nf > npt;
                 if fire {
+                    converged_cycle |= rho <= rhoend;
                     // Defer to the single restart body at the top of the loop (nothing runs
                     // in between — this `continue` goes straight there).
                     fire_restart = true;
@@ -1492,11 +1499,11 @@ pub(crate) fn bobyqb<F: FnMut(&[f64]) -> f64>(
     }
 
     // Restart status fold. Restart-only: with `restart == None` this
-    // cannot alter a single byte of the result. Reaching the restart hook at all means the
-    // cycle before it had satisfied PRIMA's `rho <= rhoend` convergence test, holding the very
-    // incumbent this call returns — FVAL(KOPT) is monotone, and a later cycle can only replace it
-    // with a strictly better *evaluated* point (`updatexf` re-points KOPT on strict improvement
-    // only). So once a restart has fired, a numerical-breakdown exit from a LATER cycle reports
+    // cannot alter a single byte of the result. `converged_cycle` means some earlier cycle
+    // satisfied PRIMA's `rho <= rhoend` convergence test, and the returned point is no worse than
+    // that cycle's incumbent: `hard_rebuild` folds the incumbent into `best_f`/`best_x` before
+    // rebuilding (FVAL(KOPT) itself can rise across a rebuild once `revise_x0` moves the seed),
+    // and the selection above returns the record whenever it beats `f`. So once such a cycle has converged, a numerical-breakdown exit from a LATER cycle reports
     // "the optional extra cycle could not continue", not "the answer is bad": the convergence was
     // already earned and the returned point is no worse than the one that earned it. This is not
     // hypothetical — at `npt = (n+1)(n+2)/2` the interpolation set is fully determined and
@@ -1505,17 +1512,15 @@ pub(crate) fn bobyqb<F: FnMut(&[f64]) -> f64>(
     // converged, bit-identical-to-restarts-off answer as `ModelDegenerate`. Pinned by
     // `tests/restart.rs::a_restart_never_downgrades_a_converged_answer_to_model_degenerate`.
     // Deliberately NOT folded: MAXFUN_REACHED / MAXTR_REACHED and FTARGET_ACHIEVED (the documented
-    // backstops), and any breakdown during the OPENING solve (no boundary recorded) — that one is
-    // exactly what a solve with restarts off would report, so it must still surface.
-    if let Some(rs) = restart.as_deref() {
-        if !rs.cycle_boundaries.is_empty()
-            && matches!(
-                info,
-                DAMAGING_ROUNDING | NAN_INF_MODEL | NAN_INF_X | NAN_INF_F
-            )
-        {
-            info = SMALL_TR_RADIUS;
-        }
+    // backstops), and any breakdown when no cycle reached `rho_end` — the opening solve, or later
+    // cycles after eval-cap or stall restarts only — since no convergence was earned there.
+    if converged_cycle
+        && matches!(
+            info,
+            DAMAGING_ROUNDING | NAN_INF_MODEL | NAN_INF_X | NAN_INF_F
+        )
+    {
+        info = SMALL_TR_RADIUS;
     }
 
     // PRIMA bobyqb.f90 L670-673: rangehist/retmsg omitted.

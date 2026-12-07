@@ -8,6 +8,11 @@ cd "$(dirname "$0")"
 
 STATES=../tests/states
 HASH=$(git -C prima rev-parse HEAD)
+PIN=$(cut -d' ' -f1 PRIMA_VERSION)
+if [[ "$HASH" != "$PIN" ]]; then
+    echo "prima clone is at $HASH, PRIMA_VERSION pins $PIN" >&2
+    exit 1
+fi
 
 # 1. Instrument (idempotent: skip if the patch is already applied). The dry run refuses a clone
 #    the patch does not fit before touching it. Once the clone is patched, the trap
@@ -62,6 +67,7 @@ mkdir -p "$STATES"
 run 10 ''     sphere
 run 3  ''     sphere --npt 4              # npt = n+2: ndiag < n branches in prelim
 run 3  ''     sphere --npt 6              # npt = (n+1)(n+2)/2: ij paths in prelim
+run 3  ''     sphere_scaled               # |gopt| > 1e12: trsbox model rescaling
 run 10 ''     rosenbrock
 run 10 ''     booth
 run 3  're12' booth --rhoend 1e-12        # rescue-trigger hunt

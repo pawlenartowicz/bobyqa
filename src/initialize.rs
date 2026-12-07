@@ -401,7 +401,7 @@ mod tests {
             assert_eq!(nf, x.usize("nf"), "{}: nf", st.problem);
             assert_eq!(i64::from(info), x.i64("info"), "{}: info", st.problem);
             assert_eq!(ij, x.ij("ij"), "{}: ij", st.problem);
-            // f64 outputs: within tolerance, bit-exactness tracked.
+            // f64 outputs: exact bits.
             test_support::assert_slice_bits("x0", &x0, &x.vec("x0"));
             test_support::assert_slice_bits("fval", &fval, &x.vec("fval"));
             test_support::assert_slice_bits("sl", &sl, &x.vec("sl"));

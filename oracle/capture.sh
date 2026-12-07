@@ -26,6 +26,11 @@ fi
 $CC $CFLAGS driver.c -Iprima/c/include "$LIBPRIMAC" "$LIBPRIMAF" -lgfortran -lm -o "$BIN"
 
 HASH=$(git -C prima rev-parse HEAD)
+PIN=$(cut -d' ' -f1 PRIMA_VERSION)
+if [[ "$HASH" != "$PIN" ]]; then
+    echo "prima clone is at $HASH, PRIMA_VERSION pins $PIN" >&2
+    exit 1
+fi
 # The compiler that built the linked Fortran library, not whatever gfortran is installed now.
 COMPILER=$(strings -a "$LIBPRIMAF" | grep '^GCC: ' | sed -E '1!d; s/^GCC: \(GNU\) /GNU Fortran (GCC) /' || true)
 if [[ -z "$COMPILER" ]]; then
@@ -69,3 +74,8 @@ capture quad1 quad1
 capture quad1_lower quad1_lower
 capture quartic1 quartic1
 capture reml1 reml1
+capture rosenbrock_maxfun rosenbrock --maxfun 40
+capture rosenbrock10_maxfun rosenbrock10 --maxfun 200
+capture booth_rescue_maxfun booth --rhoend 1e-12 --maxfun 20
+capture rosenbrock10 rosenbrock10 --npt 30
+capture rosenbrock_ftarget rosenbrock --ftarget 1e-4

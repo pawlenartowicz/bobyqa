@@ -187,7 +187,8 @@ pub enum Status {
     /// with [`Config::restart`] `None` that is the whole story; with restarts enabled it
     /// additionally means no further restart cycle was due (the
     /// [`RestartConfig::improve_rel_tol`] settle test, or the
-    /// [`max_restarts`](RestartConfig::max_restarts) cap) or a later cycle could not continue.
+    /// [`max_restarts`](RestartConfig::max_restarts) cap) or, after some cycle had reached
+    /// `rho_end`, a later cycle could not continue.
     Converged,
     /// An evaluation reached `f_target`.
     TargetReached,
@@ -196,9 +197,12 @@ pub enum Status {
     /// (the fit stopped improving on the caller's own f-scale before the rho ladder
     /// finished). Only reachable when at least one `ftol` field is set.
     FtolReached,
-    /// The `max_fun` evaluation budget was exhausted.
+    /// The `max_fun` evaluation budget was exhausted, or the trust-region iteration cap
+    /// (`2 * max_fun`, times `max_restarts + 1` with restarts on) was hit first, in which case
+    /// `n_eval < max_fun` is possible.
     MaxFunReached,
-    /// The rescue procedure could not restore the interpolation geometry.
+    /// The rescue procedure could not restore the interpolation geometry, or the quadratic
+    /// model became non-finite.
     ModelDegenerate,
     /// Bad bounds, `npt`, or slice sizes.
     InvalidArgs,
@@ -251,7 +255,8 @@ pub const FUNCMAX: f64 = consts::FUNCMAX;
 pub struct Outcome {
     /// Best objective value found. `NaN` when nothing was evaluated:
     /// `status` is [`Status::InvalidArgs`], or [`Status::AllocationFailed`] from [`bobyqa`].
-    /// A value `>= `[`FUNCMAX`] means every evaluated point was non-finite (see [`FUNCMAX`]):
+    /// A value `>= `[`FUNCMAX`] means every evaluated point was non-finite or at least
+    /// [`FUNCMAX`] (see [`FUNCMAX`]):
     /// the run is degenerate even if `status` is [`Status::Converged`].
     pub f: f64,
     /// Objective evaluations consumed.
@@ -263,8 +268,8 @@ pub struct Outcome {
 impl Outcome {
     /// Whether the solver ever evaluated a genuinely finite objective value.
     ///
-    /// `false` means every point it tried was `NaN`/`+inf` (each moderated to
-    /// [`FUNCMAX`]) — a degenerate run, even when [`status`](Self::status) is
+    /// `false` means every point it tried was `NaN`/`+inf` or at least [`FUNCMAX`] (each
+    /// moderated to [`FUNCMAX`]) — a degenerate run, even when [`status`](Self::status) is
     /// [`Status::Converged`] (a flat moderated surface exits faithfully as PRIMA's
     /// `SMALL_TR_RADIUS`). Equivalent to `self.f < FUNCMAX`; prefer this at call
     /// sites for intent. `NaN` `f` (the no-evaluation case: [`Status::InvalidArgs`] or
@@ -330,7 +335,8 @@ impl Bobyqa {
     /// `isize`. The workspace is
     /// `(npt + 13)(npt + n) + 3n(n + 5)/2` doubles by Powell's working-space bound, plus
     /// this port's hoisted per-call scratch of the same order — roughly `O(npt^2 + n*npt)`
-    /// f64s overall (about 6 GB at `n = 10_000` with the default `npt = 2n + 1`) — so
+    /// f64s overall (about `27 n^2` doubles, 22 GB, at `n = 10_000` with the default
+    /// `npt = 2n + 1`) — so
     /// callers on big problems can budget before constructing.
     ///
     /// # Panics
@@ -662,7 +668,6 @@ fn args_are_valid(n: usize, config: &Config, x: &[f64], lower: &[f64], upper: &[
 // `Bobyqa::minimize`'s per-call preamble: validate args,
 // clamp bounds into `ws`, preproc x0. Returns `false` (leaving `ws`/`x` untouched beyond
 // whatever `args_are_valid` itself reads) when the runtime args are rejected.
-#[expect(clippy::needless_range_loop)] // explicit indexed loops mirror PRIMA
 fn prepare_call(
     n: usize,
     config: &Config,
@@ -716,7 +721,7 @@ fn prepare_call(
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct RestartConfig {
-    /// Cap on restarts before returning the last cycle's result — at least 1 and at most
+    /// Cap on restarts before returning the best point over all cycles — at least 1 and at most
     /// [`MAX_RESTARTS_CAP`] ([`Bobyqa::new`] rejects both extremes). The recommended schedule
     /// pairs this at `1` with [`cycle_budget_frac`](Self::cycle_budget_frac) `0.125`: a long
     /// schedule divides a fixed `max_fun` into cycles too short to descend, so each one
@@ -737,8 +742,8 @@ pub struct RestartConfig {
     /// [`cycle_budget_frac`](Self::cycle_budget_frac) — the documented trigger — covers
     /// instead.
     ///
-    /// Whichever the trigger, the final cycle — once no restart remains — always runs down to
-    /// `rho_end`, so the returned point is never coarser than a plain solve's.
+    /// Whichever the trigger, the final cycle — once no restart remains — is never cut by a
+    /// restart trigger: it runs until `rho_end`, or until the budget or a breakdown stops it.
     pub stall_reductions: usize,
     /// The eval-cap trigger, and the documented way to drive the schedule: restart once the
     /// current cycle has spent at least this fraction of the evaluation budget that *remained
