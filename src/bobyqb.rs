@@ -623,7 +623,7 @@ fn model_is_finite(gopt: &[f64], hq: &Mat, pq: &[f64]) -> bool {
 /// them; an `initxf` breakdown (`f_target` hit, budget exhausted, NaN objective) is reported
 /// exactly as the opening call's is.
 #[expect(clippy::too_many_arguments)] // the loop state threaded in mirrors bobyqb's own locals
-fn hard_rebuild<F: FnMut(&[f64]) -> f64>(
+fn hard_rebuild<F: FnMut(&[f64]) -> Option<f64>>(
     calfun: &mut F,
     maxfun: usize,
     ftarget: f64,
@@ -700,9 +700,10 @@ fn hard_rebuild<F: FnMut(&[f64]) -> f64>(
     subinfo
 }
 
-/// Writes the radii in force into `Bobyqa::minimize_with_radius`'s cell; a no-op for
-/// `Bobyqa::minimize`. Called before every objective evaluation the main loop makes (the
-/// opening `initxf` sees the cell's initial `(rho_begin, rho_begin)`).
+/// Writes the radii in force into the cell of `Bobyqa::minimize_with_radius` and
+/// `Bobyqa::try_minimize_with_radius`; a no-op for `Bobyqa::minimize`. Called before every
+/// objective evaluation the main loop makes (the opening `initxf` sees the cell's initial
+/// `(rho_begin, rho_begin)`).
 #[inline]
 fn publish(radius: Option<&Cell<TrustRadius>>, rho: f64, delta: f64) {
     if let Some(cell) = radius {
@@ -724,7 +725,7 @@ fn publish(radius: Option<&Cell<TrustRadius>>, rho: f64, delta: f64) {
 #[expect(clippy::too_many_lines)] // one Fortran body, transcribed block-for-block
 #[expect(clippy::neg_cmp_op_on_partial_ord)] // `!(a > b)` is load-bearing for NaN — never `a <= b`
 #[expect(clippy::needless_range_loop)] // explicit indexed loops mirror PRIMA
-pub(crate) fn bobyqb<F: FnMut(&[f64]) -> f64>(
+pub(crate) fn bobyqb<F: FnMut(&[f64]) -> Option<f64>>(
     calfun: &mut F,
     maxfun: usize,
     npt: usize,
@@ -742,9 +743,9 @@ pub(crate) fn bobyqb<F: FnMut(&[f64]) -> f64>(
     x: &mut [f64],
     ws: &mut SolverWs,
     mut restart: Option<&mut RestartState<'_>>,
-    // `Bobyqa::minimize_with_radius`: `(rho, delta)` published before every evaluation
-    // (`publish`), read by the caller's objective wrapper. Write-only here, so `None`
-    // (`Bobyqa::minimize`) and `Some` take the same path through the solve.
+    // `Bobyqa::minimize_with_radius` and its `try_` form: `(rho, delta)` published before
+    // every evaluation (`publish`), read by the caller's objective wrapper. Write-only here, so
+    // `None` (`Bobyqa::minimize`) and `Some` take the same path through the solve.
     radius: Option<&Cell<TrustRadius>>,
     // `Config::prima_parity`. `true` only when parity is off AND `npt` is the maximum
     // `(n + 1)(n + 2) / 2`: the trust-region RESCUE test then uses Powell's factor 0.5 (the site

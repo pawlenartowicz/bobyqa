@@ -13,6 +13,7 @@
 //! contract) and gets no zero-alloc assertion here.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -134,6 +135,26 @@ fn minimize_allocates_zero_after_construction_on_warm_and_rescue_paths() {
             before,
             "rescue-path minimize allocated on call {call}"
         );
+    }
+
+    // The same solve stopped at each of its evaluations, the rescue's among them.
+    for stop_at in 1..=40 {
+        let mut calls = 0;
+        let out = solver.try_minimize_with_radius(
+            |p: &[f64], _| {
+                calls += 1;
+                if calls == stop_at {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(booth(p))
+                }
+            },
+            &mut [0.0, 0.0],
+            &[-10.0, -10.0],
+            &[10.0, 2.5],
+        );
+        assert!(out.is_break());
+        assert_eq!(alloc_count(), before, "a stop at {stop_at} allocated");
     }
 
     assert_restart_paths_allocate_zero();

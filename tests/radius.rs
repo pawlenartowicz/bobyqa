@@ -1,6 +1,8 @@
 //! `Bobyqa::minimize_with_radius`: the objective sees the trust-region radii, and the solve is
 //! `Bobyqa::minimize`'s, bit for bit.
 
+use std::ops::ControlFlow;
+
 use bobyqa::{Bobyqa, Config, Outcome, RestartConfig, Status, TrustRadius};
 
 fn rosenbrock(p: &[f64]) -> f64 {
@@ -81,6 +83,25 @@ fn minimize_with_radius_follows_minimize_bit_for_bit() {
         assert_eq!(o.f.to_bits(), ob.f.to_bits());
         assert_eq!((o.n_eval, o.status), (ob.n_eval, ob.status));
         assert_eq!(s.last_cycle_boundaries(), base.last_cycle_boundaries());
+    }
+}
+
+#[test]
+fn try_minimize_with_radius_hands_out_the_same_points_and_radii() {
+    for (f, config, upper) in cases() {
+        let (_, want, _, _) = run_with_radius(f, config, upper);
+        let mut seen: Trace = Vec::new();
+        let out = Bobyqa::new(2, config).unwrap().try_minimize_with_radius(
+            |p: &[f64], r| {
+                seen.push((p.to_vec(), r));
+                ControlFlow::<(), f64>::Continue(f(p))
+            },
+            &mut [-1.2, 1.0],
+            &[-5.0, -5.0],
+            &[upper, upper],
+        );
+        assert!(out.is_continue());
+        assert_eq!(seen, want);
     }
 }
 

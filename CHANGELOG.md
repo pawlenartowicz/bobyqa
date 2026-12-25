@@ -5,6 +5,12 @@ All notable changes to this crate are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] — 2026-12-25
+
+### Added
+
+- `Bobyqa::try_minimize_with_radius`: the objective returns `ControlFlow`, and `Break` ends the solve at once. An objective that never breaks gets the same results as from `minimize_with_radius`.
+
 ## [0.4.0] — 2026-12-07
 
 ### Changed
@@ -285,6 +291,7 @@ Initial release.
   only); deterministic — no RNG, global state, threads, or I/O; invalid
   arguments are returned as a `Status`, never panicked.
 
+[0.4.1]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.4.1
 [0.4.0]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.4.0
 [0.3.2]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.3.2
 [0.3.1]: https://github.com/pawlenartowicz/bobyqa/releases/tag/v0.3.1

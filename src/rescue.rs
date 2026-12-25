@@ -116,7 +116,7 @@ impl RescueWs {
 #[expect(clippy::needless_range_loop)] // explicit indexed loops mirror PRIMA
 #[expect(clippy::cast_possible_truncation)] // floor(ptsid) as usize: value is a small exact integer — module header
 #[expect(clippy::cast_sign_loss)] // floor(ptsid) as usize: ptsid >= 0 at every decode site — module header
-pub(crate) fn rescue<F: FnMut(&[f64]) -> f64>(
+pub(crate) fn rescue<F: FnMut(&[f64]) -> Option<f64>>(
     calfun: &mut F,
     maxfun: usize,
     delta: f64,
@@ -788,7 +788,7 @@ mod tests {
             let (mut bmat, mut zmat) = (e.mat("bmat"), e.mat("zmat"));
             let mut ws = RescueWs::new(xpt.nrows(), xpt.ncols()).unwrap();
             let info = rescue(
-                &mut |p: &[f64]| f(p),
+                &mut |p: &[f64]| Some(f(p)),
                 e.usize("maxfun"),
                 e.f64("delta"),
                 e.f64("ftarget"),
@@ -839,7 +839,7 @@ mod tests {
         let mut zmat = Mat::from_col_major(npt, npt - n - 1, vec![1.0; npt * (npt - n - 1)]);
         let mut ws = RescueWs::new(n, npt).unwrap();
         let info = rescue(
-            &mut |_: &[f64]| 0.0,
+            &mut |_: &[f64]| Some(0.0),
             10,
             0.5,
             f64::NEG_INFINITY,

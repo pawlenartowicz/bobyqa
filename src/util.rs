@@ -87,8 +87,10 @@ pub(crate) fn moderatef(f: f64) -> f64 {
 
 /// PRIMA evaluate.f90 L93 `evaluatef`: the moderated-extreme-barrier evaluation. `xmod` is
 /// n-length scratch for the moderated copy of `x` handed to the objective (the Fortran's
-/// per-call MODERATEX result, hoisted to the solver workspace).
-pub(crate) fn evaluate<F: FnMut(&[f64]) -> f64>(
+/// per-call MODERATEX result, hoisted to the solver workspace). `None` from the objective is
+/// its request to stop: it comes back as NaN, which `moderatef` never returns, so every
+/// evaluation site leaves through PRIMA's `NAN_INF_F` exit.
+pub(crate) fn evaluate<F: FnMut(&[f64]) -> Option<f64>>(
     calfun: &mut F,
     x: &[f64],
     xmod: &mut [f64],
@@ -98,7 +100,7 @@ pub(crate) fn evaluate<F: FnMut(&[f64]) -> f64>(
         x.iter().sum()
     } else {
         moderatex_into(x, xmod);
-        moderatef(calfun(xmod))
+        calfun(xmod).map_or(f64::NAN, moderatef)
     }
 }
 
@@ -282,22 +284,24 @@ mod tests {
     #[test]
     fn evaluate_moderates_input_and_output() {
         let mut xmod = [0.0; 2];
-        let mut nan_objective = |_: &[f64]| f64::NAN;
+        let mut nan_objective = |_: &[f64]| Some(f64::NAN);
         assert_eq!(
             evaluate(&mut nan_objective, &[1.0], &mut xmod[..1]),
             FUNCMAX
         );
-        let mut sum = |x: &[f64]| x.iter().sum::<f64>();
+        let mut sum = |x: &[f64]| Some(x.iter().sum::<f64>());
         assert_eq!(evaluate(&mut sum, &[1.0, 2.0], &mut xmod), 3.0);
         assert!(evaluate(&mut sum, &[f64::NAN], &mut xmod[..1]).is_nan());
         // Infinite inputs reach the objective clamped to ±REALMAX.
         let mut seen = [0.0; 2];
         let mut capture = |x: &[f64]| {
             seen.copy_from_slice(x);
-            0.0
+            Some(0.0)
         };
         evaluate(&mut capture, &[f64::INFINITY, f64::NEG_INFINITY], &mut xmod);
         assert_eq!(seen, [f64::MAX, -f64::MAX]);
+        // A stop comes back as NaN, never as a moderated value.
+        assert!(evaluate(&mut |_: &[f64]| None, &[1.0], &mut xmod[..1]).is_nan());
     }
 
     #[test]

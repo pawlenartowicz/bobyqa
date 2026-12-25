@@ -51,7 +51,7 @@ impl InitWs {
 /// PRIMA initialize.f90 L22 `initxf`: initialize the interpolation points and their function
 /// values. Returns `(kopt 0-based, nf, info)`.
 #[expect(clippy::too_many_arguments)] // out-params mirror the Fortran intent
-pub(crate) fn initxf<F: FnMut(&[f64]) -> f64>(
+pub(crate) fn initxf<F: FnMut(&[f64]) -> Option<f64>>(
     calfun: &mut F,
     maxfun: usize,
     ftarget: f64,
@@ -381,7 +381,7 @@ mod tests {
             let mut xpt = Mat::zeros(n, npt);
             let mut ws = InitWs::new(n, npt).unwrap();
             let (kopt, nf, info) = initxf(
-                &mut |p: &[f64]| f(p),
+                &mut |p: &[f64]| Some(f(p)),
                 e.usize("maxfun"),
                 e.f64("ftarget"),
                 e.f64("rhobeg"),

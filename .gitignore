@@ -13,3 +13,4 @@
 /oracle/bobyqa_states.dump
 /oracle/__pycache__/
 /oracle/rusttime/target/
+.tag

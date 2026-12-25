@@ -73,6 +73,7 @@ use consts::{
     BOUNDMAX, ETA1_DFT, ETA2_DFT, GAMMA1_DFT, GAMMA2_DFT, MAXFUN_DIM_DFT, RHOBEG_DFT, RHOEND_DFT,
 };
 use core::cell::Cell;
+use core::ops::ControlFlow;
 use util::moderatex1;
 
 /// Tuning knobs for [`Bobyqa`]. No `Default`: `npt`'s default (`2n + 1`) needs `n` —
@@ -250,7 +251,7 @@ impl std::error::Error for Status {}
 /// never left an infeasible region.
 pub const FUNCMAX: f64 = consts::FUNCMAX;
 
-/// The result of one [`Bobyqa::minimize`] or [`Bobyqa::minimize_with_radius`] call.
+/// The result of one solve, whichever [`Bobyqa`] method ran it.
 #[derive(Debug, Clone, Copy)]
 pub struct Outcome {
     /// Best objective value found. `NaN` when nothing was evaluated:
@@ -281,7 +282,7 @@ impl Outcome {
 }
 
 /// The trust-region radii in force when the solver requests an evaluation, handed to the
-/// objective of [`Bobyqa::minimize_with_radius`].
+/// objective of [`Bobyqa::minimize_with_radius`] and [`Bobyqa::try_minimize_with_radius`].
 ///
 /// `rho` is the lower bound on the trust-region radius (PRIMA's `RHO`): it starts at
 /// [`Config::rho_begin`], never increases within a cycle, and ends at or above
@@ -435,12 +436,12 @@ impl Bobyqa {
     /// ```
     pub fn minimize<F: FnMut(&[f64]) -> f64>(
         &mut self,
-        f: F,
+        mut f: F,
         x: &mut [f64],
         lower: &[f64],
         upper: &[f64],
     ) -> Outcome {
-        self.run(f, x, lower, upper, None)
+        self.run(|p: &[f64]| Some(f(p)), x, lower, upper, None)
     }
 
     /// [`Bobyqa::minimize`] with an objective that also receives the current
@@ -486,7 +487,7 @@ impl Bobyqa {
             delta: self.config.rho_begin,
         });
         self.run(
-            |p: &[f64]| f(p, radius.get()),
+            |p: &[f64]| Some(f(p, radius.get())),
             x,
             lower,
             upper,
@@ -494,9 +495,73 @@ impl Bobyqa {
         )
     }
 
-    /// The body of both entry points. `radius`, when set, is written by the engine with the
+    /// [`Bobyqa::minimize_with_radius`] with an objective that can stop the solve, for a
+    /// caller that cancels a long one: on `ControlFlow::Break(b)` no further evaluation is
+    /// made and `Break(b)` is returned. `x` then holds some point of the box, not a result.
+    ///
+    /// An objective that never breaks gets the same `x`, [`Outcome`] and evaluation sequence
+    /// as from [`Bobyqa::minimize_with_radius`], bit for bit. The solver can be used again
+    /// after a stop. No heap allocation in this call.
+    ///
+    /// # Panics
+    ///
+    /// Never on numerical input, as [`Bobyqa::minimize`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use bobyqa::{Bobyqa, Config};
+    /// use core::ops::ControlFlow;
+    /// let mut solver = Bobyqa::new(2, Config::new(2)).unwrap();
+    /// let mut left = 10;
+    /// let out = solver.try_minimize_with_radius(
+    ///     |p: &[f64], _| {
+    ///         if left == 0 {
+    ///             return ControlFlow::Break("stopped");
+    ///         }
+    ///         left -= 1;
+    ///         ControlFlow::Continue(p.iter().map(|v| v * v).sum::<f64>())
+    ///     },
+    ///     &mut [1.0, 2.0],
+    ///     &[-5.0, -5.0],
+    ///     &[5.0, 5.0],
+    /// );
+    /// assert!(matches!(out, ControlFlow::Break("stopped")));
+    /// ```
+    pub fn try_minimize_with_radius<B, F: FnMut(&[f64], TrustRadius) -> ControlFlow<B, f64>>(
+        &mut self,
+        mut f: F,
+        x: &mut [f64],
+        lower: &[f64],
+        upper: &[f64],
+    ) -> ControlFlow<B, Outcome> {
+        let radius = Cell::new(TrustRadius {
+            rho: self.config.rho_begin,
+            delta: self.config.rho_begin,
+        });
+        let mut stopped = None;
+        let out = self.run(
+            |p: &[f64]| match f(p, radius.get()) {
+                ControlFlow::Continue(v) => Some(v),
+                ControlFlow::Break(b) => {
+                    stopped = Some(b);
+                    None
+                }
+            },
+            x,
+            lower,
+            upper,
+            Some(&radius),
+        );
+        match stopped {
+            Some(b) => ControlFlow::Break(b),
+            None => ControlFlow::Continue(out),
+        }
+    }
+
+    /// The body of every entry point. `radius`, when set, is written by the engine with the
     /// current `(rho, delta)` before every evaluation; it never feeds back into the solve.
-    fn run<F: FnMut(&[f64]) -> f64>(
+    fn run<F: FnMut(&[f64]) -> Option<f64>>(
         &mut self,
         mut f: F,
         x: &mut [f64],
@@ -559,15 +624,14 @@ impl Bobyqa {
         }
     }
 
-    /// Restarts performed on the last [`Bobyqa::minimize`] or [`Bobyqa::minimize_with_radius`]
-    /// call — always 0 when [`Config::restart`] is `None` (and before the first call).
+    /// Restarts performed on the last solve, a stopped one included — always 0 when [`Config::restart`] is `None` (and before the first call).
     #[must_use]
     pub fn last_restart_count(&self) -> usize {
         self.cycle_boundaries.len()
     }
 
-    /// Cumulative evaluation count at each restart boundary of the last [`Bobyqa::minimize`]
-    /// or [`Bobyqa::minimize_with_radius`] call — one entry per restart, so empty when none
+    /// Cumulative evaluation count at each restart boundary of the last solve, a stopped
+    /// one included — one entry per restart, so empty when none
     /// fired (and always empty when [`Config::restart`] is `None`). Diff each entry against
     /// the next (the last against [`Outcome::n_eval`]) for per-cycle evaluation costs.
     #[must_use]
@@ -793,9 +857,10 @@ impl Default for RestartConfig {
 // The PRIMA-info -> `Status` mapping. `SMALL_TR_RADIUS` shares PRIMA's value 0 with `INFO_DFT`
 // (a normal loop exit IS convergence). `MAXTR_REACHED` is budget-class (`maxtr = 2 * max_fun` with
 // restarts off, scaled by `max_restarts + 1` when restarts are enabled to absorb a worst-case zero-eval
-// iteration burst per restart cycle; near-unreachable on both paths). `NAN_INF_X`/`NAN_INF_F` are
-// `checkexit` defensive guards, near-unreachable
-// behind `moderatex`/`moderatef` — numerical-breakdown class. `NO_SPACE_BETWEEN_BOUNDS` is
+// iteration burst per restart cycle; near-unreachable on both paths). `NAN_INF_X` is a
+// `checkexit` defensive guard, near-unreachable behind `moderatex` — numerical-breakdown class.
+// `NAN_INF_F` is the exit of a solve its objective stopped (`try_minimize_with_radius` then drops
+// this status); without a stop it is as near-unreachable, behind `moderatef`. `NO_SPACE_BETWEEN_BOUNDS` is
 // caught by validation before the loop. `TRSUBP_FAILED` is never emitted by the BOBYQA port
 // (`trsbox` returns only CRVMIN, no info code) — the constant exists for completeness against
 // PRIMA's infos.f90, so it is absent here.
@@ -829,6 +894,79 @@ mod tests {
 
     fn sphere(p: &[f64]) -> f64 {
         p.iter().map(|v| v * v).sum()
+    }
+
+    /// A break at evaluation `k`, for every `k` of the solve, is the last evaluation: in the
+    /// initial set, the loop, restarts and RESCUE (the `booth_rescue` golden's problem). The
+    /// solver then repeats the unbroken solve bit for bit.
+    #[test]
+    fn a_break_stops_at_once_and_leaves_the_solver_usable() {
+        fn rosen(p: &[f64]) -> f64 {
+            100.0 * (p[1] - p[0] * p[0]).powi(2) + (1.0 - p[0]).powi(2)
+        }
+        fn booth(p: &[f64]) -> f64 {
+            (p[0] + 2.0 * p[1] - 7.0).powi(2) + (2.0 * p[0] + p[1] - 5.0).powi(2)
+        }
+        type Case = (fn(&[f64]) -> f64, [f64; 2], [f64; 2], Config);
+        let rosen_case = |npt, restart| -> Case {
+            let c = Config {
+                npt,
+                restart,
+                ..Config::new(2)
+            };
+            (rosen, [-1.2, 1.0], [5.0; 2], c)
+        };
+        let rescue = Config {
+            rho_begin: 0.5,
+            rho_end: 1e-12,
+            max_fun: 500,
+            ..Config::new(2)
+        };
+        for (f, x0, hi, c) in [
+            rosen_case(5, None),
+            rosen_case(6, None),
+            rosen_case(5, Some(RestartConfig::new())),
+            (booth, [0.0; 2], [10.0, 2.5], rescue),
+        ] {
+            let (npt, lo) = (c.npt, [-10.0; 2]);
+            let mut s = Bobyqa::new(2, c).unwrap();
+            let mut want_x = x0;
+            let want = s.minimize(f, &mut want_x, &lo, &hi);
+            assert_eq!(s.last_restart_count() > 0, c.restart.is_some());
+            let mut checked = 0;
+            for k in 1..=want.n_eval {
+                let mut calls = 0;
+                let out = s.try_minimize_with_radius(
+                    |p: &[f64], _| {
+                        calls += 1;
+                        if calls == k {
+                            ControlFlow::Break(k)
+                        } else {
+                            ControlFlow::Continue(f(p))
+                        }
+                    },
+                    &mut x0.clone(),
+                    &lo,
+                    &hi,
+                );
+                assert!(matches!(out, ControlFlow::Break(b) if b == k));
+                assert_eq!(calls, k, "npt {npt}: evaluated after the break");
+                checked += 1;
+            }
+            assert!(checked >= 40, "npt {npt}: only {checked} break points");
+            let mut x = x0;
+            let ControlFlow::Continue(got) = s.try_minimize_with_radius(
+                |p: &[f64], _| ControlFlow::<(), f64>::Continue(f(p)),
+                &mut x,
+                &lo,
+                &hi,
+            ) else {
+                panic!("nothing broke");
+            };
+            assert_eq!(x.map(f64::to_bits), want_x.map(f64::to_bits));
+            assert_eq!(got.f.to_bits(), want.f.to_bits());
+            assert_eq!((got.n_eval, got.status), (want.n_eval, want.status));
+        }
     }
 
     #[test]
