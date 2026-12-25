@@ -7,20 +7,23 @@
 //! package-wide `[lints]` table. Installed for this test binary
 //! only.
 //!
-//! Everything lives in ONE `#[test]`: the counter is process-global, and libtest runs
-//! `#[test]`s on parallel threads whose incidental allocations would pollute a concurrent
-//! measurement. The one-shot `bobyqa(...)` wrapper allocates by design (its documented
-//! contract) and gets no zero-alloc assertion here.
+//! The counter is per thread: libtest's main thread allocates for its own bookkeeping and may
+//! still do so while the test body runs, which a process-wide count would pick up. The solver
+//! starts no threads, so the calling thread's count is complete. The one-shot `bobyqa(...)`
+//! wrapper allocates by design (its documented contract) and gets no zero-alloc assertion here.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bobyqa::{Bobyqa, Config, RestartConfig, Status};
 
-/// Allocations observed since process start.
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Allocations made by this thread. `const`-initialized and without a destructor, so
+    /// reading it inside the allocator never allocates.
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Wraps the system allocator and counts every `alloc` call (`realloc` routes through the
 /// default `GlobalAlloc::realloc`, which calls `alloc` — growth is counted too).
@@ -28,7 +31,7 @@ struct CountingAlloc;
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        ALLOCATIONS.set(ALLOCATIONS.get() + 1);
         // SAFETY: `System` is a sound `GlobalAlloc`; `layout` is forwarded unchanged from this
         // `alloc` call, so the caller's `GlobalAlloc::alloc` guarantee (a valid, non-zero-size
         // layout) is exactly what `System.alloc` requires.
@@ -45,7 +48,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
 static ALLOC: CountingAlloc = CountingAlloc;
 
 fn alloc_count() -> usize {
-    ALLOCATIONS.load(Ordering::Relaxed)
+    ALLOCATIONS.get()
 }
 
 /// Booth (the `booth_rescue` golden's objective) — arithmetic identical to
@@ -162,8 +165,7 @@ fn minimize_allocates_zero_after_construction_on_warm_and_rescue_paths() {
     assert_cloned_solvers_allocate_zero();
 }
 
-/// The restart leg of the single zero-alloc test (split out for length; it must run inside
-/// that `#[test]`, see the module docs).
+/// The restart leg of the single zero-alloc test (split out for length).
 fn assert_restart_paths_allocate_zero() {
     // Restart path: the same guarantee with restarts enabled. `Bobyqa::new` stays the sole
     // allocation site — the restart bookkeeping is a stack `RestartState`, the rebuild runs
@@ -237,8 +239,7 @@ fn assert_restart_paths_allocate_zero() {
     );
 }
 
-/// The 1-D leg of the single zero-alloc test (split out for length; it must run inside that
-/// `#[test]`, see the module docs).
+/// The 1-D leg of the single zero-alloc test (split out for length).
 fn assert_one_dimensional_paths_allocate_zero() {
     // One-dimensional path in both `Config::prima_parity` modes. n = 1 is always the
     // fully determined model, where parity mode takes PRIMA's RESCUE path on ordinary steps and
@@ -279,8 +280,7 @@ fn assert_one_dimensional_paths_allocate_zero() {
     }
 }
 
-/// The clone leg of the single zero-alloc test (split out for length; it must run inside that
-/// `#[test]`, see the module docs).
+/// The clone leg of the single zero-alloc test (split out for length).
 fn assert_cloned_solvers_allocate_zero() {
     // A clone taken before any `minimize` call: the stores `new` sizes by capacity alone are
     // then empty, so only a clone that carries their capacity over stays allocation-free.
